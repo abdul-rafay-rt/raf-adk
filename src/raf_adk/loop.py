@@ -153,7 +153,7 @@ class Agent:
                 EventKind.assistant_message,
                 {
                     "content": response.content,
-                    "tool_calls": [call.model_dump() for call in response.tool_calls],
+                    "tool_calls": [call.model_dump(exclude_none=True) for call in response.tool_calls],
                 },
             )
             if not response.tool_calls:

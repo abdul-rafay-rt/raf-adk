@@ -19,6 +19,7 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any]
+    extra_content: dict[str, Any] | None = None
 
 
 class Message(BaseModel):

@@ -28,17 +28,7 @@ def message_to_api(message: Message) -> dict[str, Any]:
         return {
             "role": "assistant",
             "content": message.content,
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "type": "function",
-                    "function": {
-                        "name": call.name,
-                        "arguments": json.dumps(call.arguments),
-                    },
-                }
-                for call in message.tool_calls
-            ],
+            "tool_calls": [_tool_call_to_api(call) for call in message.tool_calls],
         }
     return {"role": message.role.value, "content": message.content or ""}
 
@@ -84,7 +74,14 @@ def parse_completion(payload: Any) -> ModelResponse:
         call_id = raw.get("id")
         if not isinstance(call_id, str) or not call_id:
             call_id = f"call_{uuid4().hex}"
-        tool_calls.append(ToolCall(id=call_id, name=name, arguments=arguments))
+        tool_calls.append(
+            ToolCall(
+                id=call_id,
+                name=name,
+                arguments=arguments,
+                extra_content=_extra_content(raw),
+            )
+        )
 
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
     return ModelResponse(
@@ -222,6 +219,30 @@ class Model:
                 f"model request rejected ({response.status_code}): {response.text[:500]}"
             )
         return response
+
+
+def _tool_call_to_api(call: ToolCall) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "id": call.id,
+        "type": "function",
+        "function": {
+            "name": call.name,
+            "arguments": json.dumps(call.arguments),
+        },
+    }
+    if call.extra_content:
+        body["extra_content"] = call.extra_content
+    return body
+
+
+def _extra_content(raw: dict[str, Any]) -> dict[str, Any] | None:
+    extra = raw.get("extra_content")
+    if isinstance(extra, dict) and extra:
+        return extra
+    signature = raw.get("thought_signature")
+    if isinstance(signature, str) and signature:
+        return {"google": {"thought_signature": signature}}
+    return None
 
 
 def _parse_arguments(arguments: Any) -> dict[str, Any]:

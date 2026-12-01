@@ -32,6 +32,7 @@ def test_message_to_api_serializes_tool_calls():
     )
     body = message_to_api(message)
     assert body["tool_calls"][0]["function"]["arguments"] == '{"expression": "1+1"}'
+    assert "extra_content" not in body["tool_calls"][0]
     tool = message_to_api(Message(role=Role.tool, content="2", tool_call_id="c1"))
     assert tool == {"role": "tool", "tool_call_id": "c1", "content": "2"}
 
@@ -61,7 +62,35 @@ def test_parse_completion_accepts_string_or_object_arguments():
     )
     assert parsed.tool_calls[0].arguments == {"expression": "1+1"}
     assert parsed.tool_calls[1].name == "remember"
+    assert parsed.tool_calls[0].extra_content is None
     assert parsed.prompt_tokens == 4
+
+
+def test_gemini_thought_signature_is_sent_back_with_the_tool_call():
+    signature = {"google": {"thought_signature": "sig-a"}}
+    parsed = parse_completion(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "fc_recall",
+                                "type": "function",
+                                "extra_content": signature,
+                                "function": {"name": "recall", "arguments": '{"query": "peanut"}'},
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+    )
+    sent = message_to_api(
+        Message(role=Role.assistant, content=None, tool_calls=parsed.tool_calls)
+    )
+    assert sent["tool_calls"][0]["extra_content"] == signature
 
 
 def test_parse_completion_rejects_unusable_payloads():
