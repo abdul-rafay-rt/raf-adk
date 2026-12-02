@@ -45,7 +45,7 @@ def test_assemble_caps_recent_messages_and_truncates_tool_text():
     long_text = "x" * (TOOL_RESULT_PROMPT_CHARS + 500)
     tool_event = _event(
         EventKind.tool_result,
-        {"tool_call_id": "c1", "name": "read_note", "content": long_text, "is_error": False},
+        {"tool_call_id": "c1", "name": "recall", "content": long_text, "is_error": False},
     )
     events.append(tool_event)
     assembly = assemble("instructions", [], events)

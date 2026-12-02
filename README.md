@@ -1,6 +1,6 @@
 # raf-adk
 
-raf-adk is a small agent runtime. You define an agent with instructions, tools, and limits. The runtime runs the loop. Memory is a kit feature: set `DATABASE_URL` and session events, notes, memories, and traces go to PostgreSQL. There is no local database file and no second vector store.
+raf-adk is a small agent runtime. You define an agent with instructions, tools, and limits. The runtime runs the loop. Memory is a kit feature: set `DATABASE_URL` and session events, memories, and traces go to PostgreSQL. There is no local database file and no second vector store.
 
 The loop is `Agent.run` in `src/raf_adk/loop.py`. The model call is `Model.complete` in `src/raf_adk/model.py`. The recall queries are `PostgresMemory._lexical` and `PostgresMemory._semantic` in `src/raf_adk/memory/postgres.py`.
 
@@ -90,7 +90,7 @@ src/raf_adk/loop.py            Agent.run
 src/raf_adk/model.py           Model.complete
 src/raf_adk/assemble.py        assemble
 src/raf_adk/tools.py           tool registry
-src/raf_adk/builtin_tools.py   notes, memory, calculate
+src/raf_adk/builtin_tools.py   memory, calculate
 src/raf_adk/memory/postgres.py pool, writes, recall, spans
 src/raf_adk/memory/sql/        ordered migrations
 examples/desk_agent.py

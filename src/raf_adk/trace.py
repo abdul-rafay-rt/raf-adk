@@ -19,11 +19,7 @@ def format_spans(spans: list[Span], *, run_id: UUID | None = None) -> str:
 
 def _format_span(span: Span) -> str:
     if span.name == "recall":
-        line = (
-            "recall "
-            f"memories={_ids(span.payload.get("memory_ids"))} "
-            f"documents={_ids(span.payload.get("document_ids"))}"
-        )
+        line = f"recall memories={_ids(span.payload.get("memory_ids"))}"
     elif span.name == "assemble":
         line = (
             "assemble "

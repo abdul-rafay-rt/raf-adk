@@ -176,10 +176,10 @@ async def test_ephemeral_session_continues_without_a_database():
 
 
 @pytest.mark.asyncio
-async def test_note_tool_without_memory_returns_an_error_result():
+async def test_memory_tool_without_memory_returns_an_error_result():
     model = ScriptedModel(
         [
-            _call("read_note", {"title": "plan"}),
+            _call("recall", {"query": "plan"}),
             ModelResponse(content="Memory is off, so I could not read it."),
         ]
     )

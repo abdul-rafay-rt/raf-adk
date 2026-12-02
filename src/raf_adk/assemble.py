@@ -17,7 +17,6 @@ class Assembly(BaseModel):
     included_event_ids: list[str] = Field(default_factory=list)
     omitted_event_ids: list[str] = Field(default_factory=list)
     memory_ids: list[str] = Field(default_factory=list)
-    document_ids: list[str] = Field(default_factory=list)
 
 
 def assemble(instructions: str, recalled: list[RecallHit], events: list[Event]) -> Assembly:
@@ -41,8 +40,7 @@ def assemble(instructions: str, recalled: list[RecallHit], events: list[Event]) 
         messages=messages,
         included_event_ids=[str(event.id) for event in included],
         omitted_event_ids=[str(event.id) for event in omitted],
-        memory_ids=[str(hit.id) for hit in recalled if hit.source == "memory"],
-        document_ids=[str(hit.id) for hit in recalled if hit.source == "document"],
+        memory_ids=[str(hit.id) for hit in recalled],
     )
 
 
@@ -75,8 +73,5 @@ def _recall_block(hits: list[RecallHit]) -> str:
     lines = ["Recalled context:"]
     for hit in hits:
         text = hit.text if len(hit.text) <= RECALL_TEXT_CHARS else hit.text[:RECALL_TEXT_CHARS] + "..."
-        if hit.source == "memory":
-            lines.append(f"- memory {hit.id} ({hit.kind}): {text}")
-        else:
-            lines.append(f"- document {hit.id} title={hit.title}: {text}")
+        lines.append(f"- memory {hit.id} ({hit.kind}): {text}")
     return "\n".join(lines)

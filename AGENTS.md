@@ -1,6 +1,6 @@
 # How the desk agent runs
 
-raf-adk is the runtime. The desk agent is one agent defined on it: instructions, six tools, and Postgres memory. A second agent, the calculator, uses the same loop with only `calculate` and `memory=None`. It writes nothing.
+raf-adk is the runtime. The desk agent is one agent defined on it: instructions, three tools, and Postgres memory. A second agent, the calculator, uses the same loop with only `calculate` and `memory=None`. It writes nothing.
 
 This note is the demo write-up. The code it names is the source a later Notion page should follow.
 
@@ -47,16 +47,13 @@ Desk tools, in `src/raf_adk/builtin_tools.py`:
 
 | Tool | What it does |
 | --- | --- |
-| `list_notes` | Lists document titles for this agent. |
-| `read_note` | Reads one document body by exact title. A missing title is a tool error. |
-| `write_note` | Inserts a document or replaces the body of an existing title. |
 | `remember` | Inserts a `note` or `preference` memory. Pass `supersedes` to mark an older row as replaced. Both rows stay. |
-| `recall` | Searches memories and documents. The loop also recalls on its own before each model call. |
+| `recall` | Searches memories. The loop also recalls on its own before each model call. |
 | `calculate` | Arithmetic only: numbers, parentheses, and `+ - * / // % **`. Anything else is a tool error. The calculator agent has this tool and no others. |
 
-Note tools read and write the `documents` table. They do not take a filesystem path.
+A titled notebook is not part of this schema. An agent that needs one keeps that table in its own schema and writes it with `PostgresMemory.connection()` so the write shares the tool transaction.
 
-A tool and its log row share one database transaction. `remember` or `write_note` and the tool-result event commit together. If the tool fails, that transaction rolls back, so a half-written note does not survive, and a new transaction records the error result.
+A tool and its log row share one database transaction. `remember` and the tool-result event commit together. If the tool fails, that transaction rolls back, so a half-written memory does not survive, and a new transaction records the error result.
 
 ## Memory
 
@@ -69,18 +66,17 @@ Tables:
 | `sessions` | Session id, agent name, user id, created time. |
 | `events` | Append-only log. Kinds: user message, assistant message, tool call, tool result, model error, run stopped. `seq` orders rows even when timestamps tie. |
 | `memories` | A note or preference, full-text vector, optional embedding, source event, and `superseded_by`. |
-| `documents` | Agent-authored notes: title, body, full-text vector. |
 | `spans` | One row per recall, assembly, model call, tool call, and stop. |
 
 The event log is the session. A new process with the same `DATABASE_URL` and session id loads those events and continues. The default user id is `local`, so a single-user demo needs no extra config. A session id belongs to one agent and one user.
 
 Recall runs inside the request, before each model call. There is no background worker.
 
-With only `DATABASE_URL`, recall is full-text search over this agent's memories and documents. Superseded memories are skipped. Results are newest and best rank first, capped at `RECALL_K` (8).
+With only `DATABASE_URL`, recall is full-text search over this agent's memories. Superseded memories are skipped. Results are newest and best rank first, capped at `RECALL_K` (8).
 
-With `EMBEDDING_MODEL`, the same query is embedded and memories are ordered by pgvector cosine distance (`ORDER BY embedding <=> $1`). That is an exact nearest neighbor scan. Documents stay on full-text search; only memories have an embedding. The two lists are merged by adding their normalized scores and the cap is applied again. If the embedding request fails, the lexical hits are kept and the recall span records the error.
+With `EMBEDDING_MODEL`, the same query is embedded and memories are ordered by pgvector cosine distance (`ORDER BY embedding <=> $1`). That is an exact nearest neighbor scan. The lexical and vector lists are merged by adding their normalized scores and the cap is applied again. If the embedding request fails, the lexical hits are kept and the recall span records the error.
 
-`assemble` in `src/raf_adk/assemble.py` is a pure function: instructions, then a recalled-context message, then at most `RECENT_MESSAGES` (24) conversation messages. Older events stay in `events`. A long tool result is stored in full on the event and truncated in the prompt, with the event id left in the text. The assemble span records the included and omitted event ids. The recall span and the model span record the memory and document ids that entered the prompt.
+`assemble` in `src/raf_adk/assemble.py` is a pure function: instructions, then a recalled-context message, then at most `RECENT_MESSAGES` (24) conversation messages. Older events stay in `events`. A long tool result is stored in full on the event and truncated in the prompt, with the event id left in the text. The assemble span records the included and omitted event ids. The recall span and the model span record the memory ids that entered the prompt.
 
 ## Traces
 
@@ -88,29 +84,26 @@ Every model call, tool call, recall, and stop is a span. The desk agent prints t
 
 ```text
 run <run id>
-recall memories=- documents=<document id>
+recall memories=<memory id>
 assemble included=<event ids> omitted=-
 model turn=1 latency_ms=... prompt_tokens=... completion_tokens=...
-tool name=list_notes latency_ms=...
+tool name=remember latency_ms=...
 model turn=2 latency_ms=...
-tool name=read_note latency_ms=...
-model turn=3 latency_ms=...
 stop reason=completed
 ```
 
-Token counts appear when the server returned them. A missing note puts `error=` on the tool span and the following model turn still completes. The stop reason is `completed` unless a limit or a model failure ended the run.
+Token counts appear when the server returned them. A tool error puts `error=` on the tool span and the following model turn still completes. The stop reason is `completed` unless a limit or a model failure ended the run.
 
 ## Demo to walk
 
 1. Start Postgres, export the four environment variables, and run `python examples/desk_agent.py`.
 2. State a preference, for example "I prefer short answers." The model should call `remember`. The recall on the next turn can see it, and `memories` has the row.
-3. Ask for a note that is not there yet, then ask the agent to write one and summarize it. The trace should show `write_note` and `read_note` before the final answer.
-4. Ask for a title that does not exist. `read_note` returns an error, the process stays up, the model answers, and the tool span has the error.
-5. Quit. Export the printed `SESSION_ID` and start the process again. Ask what the preference was. The event log and the memory row are still in Postgres. The project directory still has no `raf.db` and no note files.
-6. In another terminal, `python examples/calculator_agent.py` with the same environment. It answers arithmetic through `calculate` and inserts no session, event, or span rows.
+3. Ask it to divide by zero through `calculate`. The tool returns an error, the process stays up, the model answers, and the tool span has the error.
+4. Quit. Export the printed `SESSION_ID` and start the process again. Ask what the preference was. The event log and the memory row are still in Postgres. The project directory still has no `raf.db`.
+5. In another terminal, `python examples/calculator_agent.py` with the same environment. It answers arithmetic through `calculate` and inserts no session, event, or span rows.
 
 ## Decisions that matter
 
-The runtime is shaped like something you would keep: one Postgres schema for sessions, events, documents, memories, and traces. A laptop demo uses that database, not a file we would later throw away. Semantic search is another column in that database, not a second product. The model is one HTTP adapter, not a vendor SDK. Two agents share `Agent.run`, which is the evidence that the kit is not a single application.
+The runtime is shaped like something you would keep: one Postgres schema for sessions, events, memories, and traces. A laptop demo uses that database, not a file we would later throw away. Semantic search is another column in that database, not a second product. The model is one HTTP adapter, not a vendor SDK. Two agents share `Agent.run`, which is the evidence that the kit is not a single application.
 
 `docs/decisions.md` records the choices, including the ones made while building the loop.
