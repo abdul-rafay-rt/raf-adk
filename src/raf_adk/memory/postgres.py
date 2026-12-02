@@ -1,4 +1,4 @@
-"""Postgres pool, migrations, event log, documents, recall, and spans.
+"""Postgres pool, migrations, event log, memories, recall, and spans.
 
 There is no local-file memory. `DATABASE_URL` is the switch. `EMBEDDING_MODEL`
 adds pgvector recall in this same database.
@@ -18,7 +18,7 @@ import asyncpg
 
 from raf_adk.errors import ConfigError, ModelError, RafAdkError
 from raf_adk.limits import POOL_MAX_SIZE, RECALL_K
-from raf_adk.types import Document, Event, EventKind, RecallHit, Span
+from raf_adk.types import Event, EventKind, RecallHit, Span
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
 _current: ContextVar[asyncpg.Connection | None] = ContextVar("raf_adk_connection", default=None)
@@ -284,53 +284,6 @@ class PostgresMemory:
                 if status != "UPDATE 1":
                     raise ValueError(f"memory {supersedes} cannot be superseded")
 
-    async def write_document(self, agent_name: str, title: str, body: str) -> UUID:
-        async with self._connection() as conn:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO raf_adk.documents (id, agent_name, title, body)
-                VALUES ($1, $2, $3, $4)
-                ON CONFLICT (agent_name, title)
-                DO UPDATE SET body = EXCLUDED.body, updated_at = clock_timestamp()
-                RETURNING id
-                """,
-                uuid4(),
-                agent_name,
-                title,
-                body,
-            )
-        if row is None:
-            raise RafAdkError("document write did not return an id")
-        return row["id"]
-
-    async def list_documents(self, agent_name: str) -> list[Document]:
-        async with self._connection() as conn:
-            rows = await conn.fetch(
-                """
-                SELECT id, agent_name, title, body, created_at, updated_at
-                FROM raf_adk.documents
-                WHERE agent_name = $1
-                ORDER BY updated_at DESC, title
-                """,
-                agent_name,
-            )
-        return [_document(row) for row in rows]
-
-    async def read_document(self, agent_name: str, title: str) -> Document | None:
-        async with self._connection() as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT id, agent_name, title, body, created_at, updated_at
-                FROM raf_adk.documents
-                WHERE agent_name = $1 AND title = $2
-                """,
-                agent_name,
-                title,
-            )
-        if row is None:
-            return None
-        return _document(row)
-
     async def recall(self, agent_name: str, user_id: str, query: str, k: int = RECALL_K) -> Recall:
         """Lexical recall, plus exact nearest-neighbor recall when embeddings are on."""
         search_text = query.strip()[:2000]
@@ -417,6 +370,15 @@ class PostgresMemory:
         async with self._require_pool().acquire() as conn:
             yield conn
 
+    def connection(self):
+        """Use the open tool transaction, or a pooled connection when none is open.
+
+        An agent tool calls this to write a table the kit does not own. Inside
+        `remember` or another tool, that write commits or rolls back with the
+        tool-result event.
+        """
+        return self._connection()
+
     async def _embed(self, text: str) -> str | None:
         if not self.embedding_model:
             return None
@@ -445,21 +407,6 @@ class PostgresMemory:
                 user_id,
                 k,
             )
-            documents = await conn.fetch(
-                """
-                WITH q AS (SELECT plainto_tsquery('english', $1) AS query)
-                SELECT d.id, d.title, d.body, ts_rank(d.search_vector, q.query) AS score
-                FROM raf_adk.documents d
-                CROSS JOIN q
-                WHERE d.agent_name = $2
-                  AND d.search_vector @@ q.query
-                ORDER BY score DESC, d.updated_at DESC
-                LIMIT $3
-                """,
-                query,
-                agent_name,
-                k,
-            )
         hits = [
             RecallHit(
                 source="memory",
@@ -470,16 +417,6 @@ class PostgresMemory:
             )
             for row in memories
         ]
-        hits.extend(
-            RecallHit(
-                source="document",
-                id=row["id"],
-                title=row["title"],
-                text=row["body"],
-                score=float(row["score"]),
-            )
-            for row in documents
-        )
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits[:k]
 
@@ -561,13 +498,3 @@ def _object(value: Any) -> dict[str, Any]:
         raise RafAdkError("expected a JSON object")
     return parsed
 
-
-def _document(row: asyncpg.Record) -> Document:
-    return Document(
-        id=row["id"],
-        agent_name=row["agent_name"],
-        title=row["title"],
-        body=row["body"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )

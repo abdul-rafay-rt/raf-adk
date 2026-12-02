@@ -123,65 +123,24 @@ async def test_remember_recall_and_supersede(memory: PostgresMemory):
 
 
 @pytest.mark.asyncio
-async def test_documents_are_scoped_to_the_agent_and_searchable(memory: PostgresMemory):
+async def test_tool_error_is_recorded(memory: PostgresMemory):
     name = _agent_name()
-    other = _agent_name()
-    session_id = uuid4()
+
+    class _MissingArgs(ToolArgs):
+        pass
+
+    async def missing(ctx, args):
+        del ctx, args
+        raise LookupError("note not found: missing")
+
+    tool = Tool(name="read_note", description="missing", args_model=_MissingArgs, fn=missing)
     model = ScriptedModel(
         [
-            ModelResponse(
-                tool_calls=[
-                    ToolCall(
-                        id="w",
-                        name="write_note",
-                        arguments={"title": "plan", "body": "ship the agent kit"},
-                    ),
-                    ToolCall(id="r", name="read_note", arguments={"title": "plan"}),
-                ]
-            ),
-            ModelResponse(content="The plan says to ship the agent kit."),
-        ]
-    )
-    result = await _agent(memory, model, name).run("summarize the plan", session_id=session_id)
-    assert result.text.startswith("The plan")
-    tool_names = [span.payload["tool"] for span in result.spans if span.name == "tool"]
-    assert tool_names == ["write_note", "read_note"]
-    document = await memory.read_document(name, "plan")
-    assert document is not None
-    assert document.body == "ship the agent kit"
-    assert await memory.read_document(other, "plan") is None
-    found = await memory.recall(name, "local", "agent kit")
-    assert any(hit.source == "document" and hit.title == "plan" for hit in found.hits)
-    missed = await memory.recall(other, "local", "agent kit")
-    assert missed.hits == []
-
-    again = ScriptedModel(
-        [
-            ModelResponse(
-                tool_calls=[ToolCall(id="u", name="write_note", arguments={"title": "plan", "body": "revised"})]
-            ),
-            ModelResponse(content="updated"),
-        ]
-    )
-    await _agent(memory, again, name).run("revise the plan", session_id=session_id)
-    revised = await memory.read_document(name, "plan")
-    assert revised is not None
-    assert revised.body == "revised"
-    assert revised.id == document.id
-
-
-@pytest.mark.asyncio
-async def test_missing_note_is_a_recorded_tool_error(memory: PostgresMemory):
-    name = _agent_name()
-    model = ScriptedModel(
-        [
-            ModelResponse(
-                tool_calls=[ToolCall(id="r", name="read_note", arguments={"title": "missing"})]
-            ),
+            ModelResponse(tool_calls=[ToolCall(id="r", name="read_note", arguments={})]),
             ModelResponse(content="There is no note called missing."),
         ]
     )
-    result = await _agent(memory, model, name).run("read the missing note")
+    result = await _agent(memory, model, name, tools=[tool]).run("read the missing note")
     assert result.stop_reason == "completed"
     assert result.text == "There is no note called missing."
     tool_span = next(span for span in result.spans if span.name == "tool")
@@ -199,7 +158,6 @@ async def test_failed_tool_rolls_back_its_writes(memory: PostgresMemory):
 
     async def boom(ctx, args):
         del args
-        await ctx.memory.write_document(ctx.agent_name, "scratch", "should vanish")
         await ctx.memory.remember(
             agent_name=ctx.agent_name,
             user_id=ctx.user_id,
@@ -218,7 +176,6 @@ async def test_failed_tool_rolls_back_its_writes(memory: PostgresMemory):
     )
     result = await _agent(memory, model, name, tools=[tool]).run("try it", user_id=user_id)
     assert result.stop_reason == "completed"
-    assert await memory.read_document(name, "scratch") is None
     found = await memory.recall(name, user_id, "purple telescope")
     assert found.hits == []
     events = await memory.load_events(result.session_id)
@@ -238,11 +195,8 @@ async def test_lexical_recall_without_an_embedding_model(memory: PostgresMemory)
         text="lantern on the desk",
         source_event_id=None,
     )
-    await memory.write_document(name, "inventory", "a brass lantern and a rope")
     memories = await memory.recall(name, user_id, "lantern desk")
     assert any(hit.source == "memory" for hit in memories.hits)
-    notes = await memory.recall(name, user_id, "brass rope")
-    assert any(hit.source == "document" and hit.title == "inventory" for hit in notes.hits)
     for index in range(10):
         await memory.remember(
             agent_name=name,

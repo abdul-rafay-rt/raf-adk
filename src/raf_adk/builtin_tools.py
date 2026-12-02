@@ -1,4 +1,4 @@
-"""Tools the reference agents share. Note tools talk only to Postgres."""
+"""Tools the reference agents share. Memory tools talk only to Postgres."""
 
 import ast
 import math
@@ -26,20 +26,7 @@ class RememberArgs(ToolArgs):
 
 
 class RecallArgs(ToolArgs):
-    query: str = Field(min_length=1, description="Text to search for in memories and notes.")
-
-
-class ListNotesArgs(ToolArgs):
-    pass
-
-
-class ReadNoteArgs(ToolArgs):
-    title: str = Field(min_length=1, description="Exact note title.")
-
-
-class WriteNoteArgs(ToolArgs):
-    title: str = Field(min_length=1, description="Note title. An existing title is replaced.")
-    body: str = Field(description="Full note body.")
+    query: str = Field(min_length=1, description="Text to search for in memories.")
 
 
 class CalculateArgs(ToolArgs):
@@ -77,31 +64,8 @@ async def _recall(ctx: ToolContext, args: RecallArgs) -> str:
     if not found.hits and not lines:
         return "no matches"
     for hit in found.hits:
-        if hit.source == "memory":
-            lines.append(f"memory {hit.id} ({hit.kind}): {hit.text}")
-        else:
-            lines.append(f"document {hit.id} title={hit.title}: {hit.text}")
+        lines.append(f"memory {hit.id} ({hit.kind}): {hit.text}")
     return "\n".join(lines)
-
-
-async def _list_notes(ctx: ToolContext, args: ListNotesArgs) -> str:
-    del args
-    documents = await _memory(ctx).list_documents(ctx.agent_name)
-    if not documents:
-        return "no notes"
-    return "\n".join(document.title for document in documents)
-
-
-async def _read_note(ctx: ToolContext, args: ReadNoteArgs) -> str:
-    document = await _memory(ctx).read_document(ctx.agent_name, args.title)
-    if document is None:
-        raise LookupError(f"note not found: {args.title}")
-    return document.body
-
-
-async def _write_note(ctx: ToolContext, args: WriteNoteArgs) -> str:
-    document_id = await _memory(ctx).write_document(ctx.agent_name, args.title, args.body)
-    return f"wrote {args.title} ({document_id})"
 
 
 async def _calculate(ctx: ToolContext, args: CalculateArgs) -> str:
@@ -184,34 +148,15 @@ def _format_number(value: int | float) -> str:
 DESK_INSTRUCTIONS = """You are the desk agent. Use tools for anything stored or calculated. Do not guess.
 
 - remember stores a preference or a fact. Use kind "preference" when the user states a preference.
-- list_notes, read_note, and write_note are the notebook. List and read a note before you summarize it. Titles must match exactly.
-- recall searches memories and notes. The runtime also recalls before each model call.
+- recall searches memories. The runtime also recalls before each model call.
 - calculate evaluates arithmetic and nothing else.
-- When a tool returns an error, explain the error. Do not invent a note or a memory.
+- When a tool returns an error, explain the error. Do not invent a memory.
 """.strip()
 
 CALCULATOR_INSTRUCTIONS = """You are a calculator. Call the calculate tool for every arithmetic question and answer with its result. If the tool returns an error, explain that error. Do not store anything.
 """.strip()
 
 DESK_TOOLS = [
-    Tool(
-        name="list_notes",
-        description="List note titles for this agent.",
-        args_model=ListNotesArgs,
-        fn=_list_notes,
-    ),
-    Tool(
-        name="read_note",
-        description="Read one note body by exact title.",
-        args_model=ReadNoteArgs,
-        fn=_read_note,
-    ),
-    Tool(
-        name="write_note",
-        description="Insert a note or replace the body of an existing title.",
-        args_model=WriteNoteArgs,
-        fn=_write_note,
-    ),
     Tool(
         name="remember",
         description="Store a preference or a fact. Conflicting memories are kept; pass supersedes to mark the older one.",
@@ -220,7 +165,7 @@ DESK_TOOLS = [
     ),
     Tool(
         name="recall",
-        description="Search this agent's memories and notes.",
+        description="Search this agent's memories.",
         args_model=RecallArgs,
         fn=_recall,
     ),

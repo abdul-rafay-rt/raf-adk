@@ -78,7 +78,6 @@ class Agent:
                 {
                     "query": user_text[:2000],
                     "memory_ids": assembly.memory_ids,
-                    "document_ids": assembly.document_ids,
                 },
                 latency_ms=recall_ms,
                 error=recall_error,
@@ -92,7 +91,6 @@ class Agent:
                     "included_event_ids": assembly.included_event_ids,
                     "omitted_event_ids": assembly.omitted_event_ids,
                     "memory_ids": assembly.memory_ids,
-                    "document_ids": assembly.document_ids,
                 },
             )
 
@@ -408,7 +406,6 @@ def _model_payload(turn: int, assembly: Any) -> dict[str, Any]:
     return {
         "turn": turn,
         "memory_ids": assembly.memory_ids,
-        "document_ids": assembly.document_ids,
     }
 
 

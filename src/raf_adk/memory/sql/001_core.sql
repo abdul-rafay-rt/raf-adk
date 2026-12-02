@@ -45,20 +45,6 @@ CREATE INDEX IF NOT EXISTS memories_search_idx
 CREATE INDEX IF NOT EXISTS memories_owner_idx
     ON raf_adk.memories (agent_name, user_id);
 
-CREATE TABLE IF NOT EXISTS raf_adk.documents (
-    id uuid PRIMARY KEY,
-    agent_name text NOT NULL,
-    title text NOT NULL,
-    body text NOT NULL,
-    search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', title || ' ' || body)) STORED,
-    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    UNIQUE (agent_name, title)
-);
-
-CREATE INDEX IF NOT EXISTS documents_search_idx
-    ON raf_adk.documents USING gin (search_vector);
-
 CREATE TABLE IF NOT EXISTS raf_adk.spans (
     seq bigint GENERATED ALWAYS AS IDENTITY,
     id uuid PRIMARY KEY,

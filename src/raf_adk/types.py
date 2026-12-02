@@ -52,20 +52,10 @@ class MemoryKind(str, Enum):
     preference = "preference"
 
 
-class Document(BaseModel):
-    id: UUID
-    agent_name: str
-    title: str
-    body: str
-    created_at: datetime
-    updated_at: datetime
-
-
 class RecallHit(BaseModel):
     source: str
     id: UUID
     text: str
-    title: str | None = None
     kind: str | None = None
     score: float = 0
 

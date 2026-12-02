@@ -30,8 +30,8 @@ Agent.run
 | `assemble` | Pure prompt construction. No I/O. |
 | `Model` | The only HTTP adapter. Chat completions and, when asked, embeddings. |
 | `ToolRegistry` | Schema export and execution. Validation and timeouts become tool results. |
-| `PostgresMemory` | Pool, migrations, the event log, documents, recall, spans. |
-| Desk agent | Six tools and `PostgresMemory.from_env()`. |
+| `PostgresMemory` | Pool, migrations, the event log, memories, recall, spans. |
+| Desk agent | `remember`, `recall`, `calculate`, and `PostgresMemory.from_env()`. |
 | Calculator agent | `calculate` only, `memory=None`. |
 
 There is one model protocol: the OpenAI Chat Completions tool-calling API. There is one database. The kit does not detect whether Postgres is the compose container or a hosted server. Both are a `DATABASE_URL`.
@@ -44,11 +44,9 @@ Migrations live in `src/raf_adk/memory/sql` and are applied in filename order. `
 
 A memory row is written in the same transaction as the tool-result event that caused it. `source_event_id` points at that event. Replacing a memory sets `superseded_by` on the older row. Recall filters those out. Conflicting rows are both kept until something supersedes one.
 
-Documents are keyed by `(agent_name, title)`. Writing the same title updates the body. They are not files.
-
 ## Recall and assembly
 
-Lexical recall is `plainto_tsquery` against `search_vector` on `memories` and `documents`. Memories are filtered by agent and user. Documents are filtered by agent. Superseded memories are excluded.
+Lexical recall is `plainto_tsquery` against `search_vector` on `memories`. Rows are filtered by agent and user. Superseded memories are excluded.
 
 Semantic recall embeds the user text and runs `ORDER BY embedding <=> $1` on memories that have a vector. No HNSW index. At this size the exact scan is the implementation, and an index later would still be inside this database.
 
